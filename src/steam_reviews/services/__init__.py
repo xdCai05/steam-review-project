@@ -7,6 +7,7 @@ from .collection import (
     get_collection_status,
 )
 from .game_queries import compare_games
+from .game_import import import_steam_game, search_steam_games
 from .queries import get_game_details, get_review_statistics, list_reviews
 
 __all__ = [
@@ -17,5 +18,7 @@ __all__ = [
     "get_collection_status",
     "get_game_details",
     "get_review_statistics",
+    "import_steam_game",
     "list_reviews",
+    "search_steam_games",
 ]

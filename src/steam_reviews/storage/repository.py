@@ -70,6 +70,9 @@ def upsert_review(conn: sqlite3.Connection, record: Mapping[str, Any]) -> str:
     appid = int(record["appid"])
     collected_at = int(record["collected_at"])
 
+    if review_is_trashed(conn, review_id):
+        return "unchanged"
+
     row = conn.execute(
         "SELECT appid, first_seen_at, last_seen_at FROM reviews WHERE review_id = ?",
         (review_id,),
@@ -99,6 +102,12 @@ def upsert_review(conn: sqlite3.Connection, record: Mapping[str, Any]) -> str:
     return "unchanged"
 
 
+def review_is_trashed(conn: sqlite3.Connection, review_id: str) -> bool:
+    return conn.execute(
+        "SELECT 1 FROM review_trash_members WHERE review_id=?", (review_id,)
+    ).fetchone() is not None
+
+
 def bulk_upsert_reviews(
     conn: sqlite3.Connection, records: Sequence[Mapping[str, Any]]
 ) -> dict[str, int]:
@@ -121,7 +130,7 @@ def count_reviews(
     start_ts: int | None = None,
     end_ts: int | None = None,
 ) -> int:
-    sql = "SELECT COUNT(*) AS n FROM reviews WHERE 1 = 1"
+    sql = "SELECT COUNT(*) AS n FROM visible_reviews WHERE 1 = 1"
     params: list[Any] = []
     if appid is not None:
         sql += " AND appid = ?"
@@ -149,14 +158,14 @@ def select_reviews(conn: sqlite3.Connection, query: ReviewQuery) -> tuple[int, l
         where += " AND created_at < ?"
         params.append(query.end_ts)
 
-    total = int(conn.execute(f"SELECT COUNT(*) AS n FROM reviews{where}", params).fetchone()["n"])
+    total = int(conn.execute(f"SELECT COUNT(*) AS n FROM visible_reviews{where}", params).fetchone()["n"])
     order = (
         "created_at DESC, review_id DESC"
         if query.order == "created_at_desc"
         else "created_at ASC, review_id ASC"
     )
     rows = conn.execute(
-        f"SELECT * FROM reviews{where} ORDER BY {order} LIMIT ? OFFSET ?",
+        f"SELECT * FROM visible_reviews{where} ORDER BY {order} LIMIT ? OFFSET ?",
         params + [query.limit, query.offset],
     ).fetchall()
     return total, [_from_db(row) for row in rows]

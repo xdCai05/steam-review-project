@@ -10,11 +10,13 @@ def load_catalog(root: Path, *, include_added: bool = True) -> dict:
     config = root / 'config'
     original = json.loads((config / 'games.json').read_text(encoding='utf-8'))['games']
     games = {int(game['appid']): game for game in original}
-    added = config / 'appids.json'
-    if include_added and added.is_file():
-        for appid in json.loads(added.read_text(encoding='utf-8')):
-            validate_appid(appid)
-            games.setdefault(appid, {'appid': appid})
+    if include_added:
+        for name in ('appids.json', 'appids.local.json'):
+            added = config / name
+            if added.is_file():
+                for appid in json.loads(added.read_text(encoding='utf-8')):
+                    validate_appid(appid)
+                    games.setdefault(appid, {'appid': appid})
     return games
 
 
@@ -23,10 +25,10 @@ def validate_appid(appid: int) -> None:
         raise ConfigError('请输入有效的 Steam AppID')
 
 
-def add_appids(root: Path, appids: list[int]) -> list[int]:
+def add_appids(root: Path, appids: list[int], *, local: bool = False) -> list[int]:
     for appid in appids:
         validate_appid(appid)
-    path = root / 'config' / 'appids.json'
+    path = root / 'config' / ('appids.local.json' if local else 'appids.json')
     with exclusive_file(path.with_name('.appids.lock')):
         catalog = load_catalog(root)
         new_ids = [appid for appid in dict.fromkeys(appids) if appid not in catalog]

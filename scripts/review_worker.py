@@ -7,6 +7,7 @@ import json
 import logging
 import signal
 import sys
+import time
 from contextlib import closing, contextmanager
 from dataclasses import replace
 from datetime import datetime
@@ -19,10 +20,12 @@ sys.path.insert(0, str(ROOT / 'src'))
 
 from steam_reviews.contracts import CollectionRequest, ConfigError, SteamError
 from steam_reviews.services.collection import collect_reviews_locked
+from steam_reviews.services.game_data import frozen_quota, managed_quota, quota_override
 from steam_reviews.services.review_jobs import (
     claim_job, finish_job, get_job, note_writer_wait, queue_head, recover_jobs,
 )
 from steam_reviews.services.worker_control import WorkerRuntime
+from steam_reviews.services.review_trash import purge_expired_reviews
 from steam_reviews.settings import RequestConfig, Settings, load_settings
 from steam_reviews.storage.database import connect
 from steam_reviews.storage.lease import LockBusy, collection_write_lock, exclusive_file
@@ -67,7 +70,7 @@ def frozen_settings(settings: Settings, job: dict, task_dir: Path) -> Settings:
 
 def window_review_count(settings: Settings, appid: int) -> int:
     with closing(connect(settings.paths.database, readonly=True)) as db:
-        return int(db.execute('SELECT COUNT(*) FROM reviews WHERE appid=? AND created_at>=? AND created_at<?',
+        return int(db.execute('SELECT COUNT(*) FROM visible_reviews WHERE appid=? AND created_at>=? AND created_at<?',
                               (appid, settings.window_start_ts, settings.window_end_ts)).fetchone()[0])
 
 
@@ -85,12 +88,17 @@ def run_claimed(settings: Settings, job: dict, stopped: Event) -> None:
             log.info('AppID %d · 评测范围 %s 至 %s（截止时刻不含）',
                      job['appid'], settings.window_start.isoformat(timespec='seconds'),
                      settings.window_end.isoformat(timespec='seconds'))
-            request = CollectionRequest(run_id=job_id, appids=[job['appid']],
-                                        param_style=settings.request.param_style)
+            appid = job['appid']
+            override = quota_override(settings, appid)
+            previous = frozen_quota(settings, job_id, appid)
+            quota = managed_quota(settings, appid, override)
+            budgets = {appid: quota} if override is not None and (previous is None or quota >= previous) else None
+            request = CollectionRequest(run_id=job_id, appids=[appid],
+                                        param_style=settings.request.param_style, cli_budgets=budgets)
             result = collect_reviews_locked(settings, request, should_stop=should_stop)
             if result.completed:
                 accepted = window_review_count(settings, job['appid'])
-                message = '采集完成' if accepted else '近 90 天无评测'
+                message = '采集完成' if accepted else '该日期范围内没有入库评测'
                 finish_job(database, job, 'completed', message, accepted)
                 log.info('%s，窗口内共 %d 条评测', message, accepted)
             elif result.stop_reason == 'capacity_limit':
@@ -127,8 +135,18 @@ def run_worker(settings: Settings, stopped: Event, control_session: str | None =
             raise ConfigError('采集后端启动请求已过期，请重新启动')
         runtime.heartbeat.unlink(missing_ok=True)
         recover_jobs(database)
+        next_cleanup = 0
         with runtime.publish(stopped, control_session):
             while not stopped.is_set():
+                if time.monotonic() >= next_cleanup:
+                    next_cleanup = time.monotonic() + 60
+                    try:
+                        current = load_settings(settings.root)
+                        purge_expired_reviews(replace(current, paths=replace(current.paths, database=database)))
+                    except LockBusy:
+                        pass
+                    except Exception:
+                        logging.getLogger('steam_reviews.worker').exception('评测回收站清理失败，稍后重试')
                 head = queue_head(database)
                 if head and head['status'] == 'queued':
                     try:

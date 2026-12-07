@@ -33,8 +33,9 @@ WORD = re.compile(r'[\u3400-\u9fff]{2,12}|[a-z][a-z0-9]{1,19}')
 SCOPE_VERSION = 2
 
 
-def scope_key(version, clause, values):
-    return json.dumps([version, clause, values], separators=(',', ':'))
+def scope_key(version, clause, values, revision=''):
+    return json.dumps([version, clause, values, revision] if revision else [version, clause, values],
+                      separators=(',', ':'))
 
 
 @lru_cache(maxsize=1)
@@ -84,12 +85,12 @@ class WordClouds:
             scope TEXT PRIMARY KEY, payload TEXT NOT NULL, saved INTEGER NOT NULL)''')
         return db
 
-    def get(self, database, clause, values):
-        scope = scope_key(SCOPE_VERSION, clause, values)
+    def get(self, database, clause, values, revision=''):
+        scope = scope_key(SCOPE_VERSION, clause, values, revision)
         with self.lock, closing(self.connect(database)) as cache:
             row = cache.execute('SELECT payload FROM wordcloud WHERE scope=?', (scope,)).fetchone()
             needs_refresh = row is None
-            if needs_refresh:
+            if needs_refresh and not revision:
                 row = cache.execute('SELECT payload FROM wordcloud WHERE scope=?',
                                     (scope_key(1, clause, values),)).fetchone()
             key = (database, scope)
@@ -97,8 +98,8 @@ class WordClouds:
                     'needs_refresh': needs_refresh and row is not None,
                     'result': json.loads(row[0]) if row else None}
 
-    def start(self, database, clause, values, game_name):
-        scope = scope_key(SCOPE_VERSION, clause, values)
+    def start(self, database, clause, values, game_name, revision=''):
+        scope = scope_key(SCOPE_VERSION, clause, values, revision)
         key = (database, scope)
         with self.lock:
             if key in self.pending:
@@ -114,7 +115,7 @@ class WordClouds:
         try:
             with closing(sqlite3.connect(database.as_uri() + '?mode=ro', uri=True)) as reviews:
                 result = summarize(reviews.execute(
-                    'SELECT created_at, content FROM reviews' + clause +
+                    'SELECT created_at, content FROM visible_reviews' + clause +
                     ' AND content IS NOT NULL AND content != ?', [*values, '']), game_name)
             with self.lock, closing(self.connect(database)) as cache, cache:
                 cache.execute('INSERT OR REPLACE INTO wordcloud VALUES (?, ?, ?)',

@@ -65,10 +65,12 @@ class CollectionPolicy:
     max_runtime_seconds: int | None = None
     per_game_overrides: Mapping[int, int] = field(default_factory=dict)
     measurement: str = MEASUREMENT_VERSION
+    managed_quota_ceiling_bytes: int = 500_000_000
 
     def __post_init__(self) -> None:
         _check_positive_int("max_review_bytes_per_game", self.max_review_bytes_per_game)
         _check_positive_int("min_free_disk_bytes", self.min_free_disk_bytes)
+        _check_positive_int("managed_quota_ceiling_bytes", self.managed_quota_ceiling_bytes)
         if self.max_runtime_seconds is not None:
             _check_positive_int("max_runtime_seconds", self.max_runtime_seconds)
 
@@ -155,4 +157,5 @@ def build_policy(
         ),
         max_runtime_seconds=None if runtime is None else int(runtime),
         per_game_overrides=overrides,
+        managed_quota_ceiling_bytes=config.get("managed_quota_ceiling_bytes", 500_000_000),
     )

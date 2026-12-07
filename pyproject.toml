@@ -7,7 +7,10 @@ name = "steam-review-project"
 version = "1.0.0"
 description = "Steam 简体中文评测采集、清洗、存储与统计（数据采集课程作业）"
 requires-python = ">=3.10"
-dependencies = ["requests>=2.31", "rjieba==0.2.2"]
+dependencies = ["requests>=2.31", "rjieba==0.2.2", "tzdata; sys_platform == 'win32'"]
+
+[project.optional-dependencies]
+agent = ["langchain-deepseek>=1.2.1,<2; python_version >= '3.11'", "python-dotenv>=1,<2"]
 
 [tool.setuptools]
 package-dir = { "" = "src" }

@@ -31,7 +31,7 @@ def build_coverage(conn, settings) -> list[dict]:
     for row in rows:
         stat = conn.execute(
             "SELECT COUNT(*) AS n, MIN(created_at) AS a, MAX(created_at) AS b "
-            "FROM reviews WHERE appid = ? AND created_at >= ? AND created_at < ?",
+            "FROM visible_reviews WHERE appid = ? AND created_at >= ? AND created_at < ?",
             (row["appid"], row["start_ts"], row["end_ts"]),
         ).fetchone()
         out.append(

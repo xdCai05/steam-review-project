@@ -4,6 +4,8 @@ const reviewTasks = (() => {
   const orbCounter = orb.querySelector('.task-orb-count');
   const query = dialog.querySelector('#candidate-query');
   const genre = dialog.querySelector('#candidate-genre');
+  const steamSearchButton = dialog.querySelector('#candidate-steam-search');
+  const candidatePagination = dialog.querySelector('.task-list-pagination');
   const syncGenre = enhanceSelect(genre);
   const candidateResults = dialog.querySelector('#candidate-results');
   const jobResults = dialog.querySelector('#job-results');
@@ -31,6 +33,7 @@ const reviewTasks = (() => {
   let selectedJob;
   let detailJob;
   let page = 1;
+  let searchingSteam = false;
   let candidateLoad;
   let detailLoad;
   let opening;
@@ -84,40 +87,61 @@ const reviewTasks = (() => {
     setMarkup(candidateResults, candidates.length ? candidates.map(game => `<button type="button" class="task-row candidate-row"
       data-candidate="${esc(game.appid)}" aria-pressed="false">
       ${picture(game)}<span><strong>${esc(game.name)}</strong>
-      <small>${game.in_overview ? '已加入总览 · ' : ''}AppID ${esc(game.appid)}</small></span>
+      <small>${game.in_overview ? '已加入总览 · ' : game.store_ready === false ? '未入库 · ' : ''}AppID ${esc(game.appid)}</small></span>
       <span class="selection-check" aria-hidden="true"></span></button>`).join('') :
-      '<p class="task-empty">未找到符合条件的游戏</p>');
+      `<p class="task-empty">${searchingSteam ? 'Steam 商店没有找到匹配的游戏' : '未找到符合条件的游戏'}</p>`);
     selectRow(candidateResults, candidateResults.querySelector(`[data-candidate="${selectedGame?.appid}"]`));
   }
 
-  async function loadCandidates(targetPage = 1) {
+  async function loadCandidates(targetPage = 1, steam = false) {
+    const text = query.value.trim();
+    if (steam && !text) {
+      query.focus();
+      showMessage('请输入游戏名称或 AppID', true);
+      return;
+    }
     candidateLoad?.abort();
     const controller = new AbortController();
     candidateLoad = controller;
     const {signal} = controller;
-    const params = new URLSearchParams({q: query.value.trim(), genre: genre.value, page: targetPage});
+    searchingSteam = steam;
+    candidatePagination.hidden = steam;
+    steamSearchButton.disabled = steam;
+    if (steam) {
+      selectedGame = null;
+      candidates = [];
+      showMessage('');
+      setMarkup(candidateResults, '<p class="task-empty" role="status">正在搜索 Steam 商店…</p>');
+      renderMain();
+    }
+    const path = steam ? '/api/steam-games/search?' + new URLSearchParams({q: text}) :
+      '/api/candidates?' + new URLSearchParams({q: text, genre: genre.value, page: targetPage});
     try {
-      const result = await get(`/api/candidates?${params}`, signal);
+      const result = await get(path, signal);
       await opening?.finished.catch(() => {});
       if (signal.aborted) return;
       candidates = result.items;
       candidates.forEach(game => games.set(game.appid, game));
       if (selectedGame) selectedGame = games.get(selectedGame.appid) || selectedGame;
-      page = result.page;
-      const filters = `<option value="">全部分类</option>${(result.genres || []).map(label => `<option>${esc(label)}</option>`).join('')}`;
-      const chosen = genre.value;
-      if (setMarkup(genre, filters)) {
-        genre.value = [...genre.options].some(option => option.value === chosen) ? chosen : '';
-        syncGenre();
+      if (!steam) {
+        page = result.page;
+        const filters = `<option value="">全部分类</option>${(result.genres || []).map(label => `<option>${esc(label)}</option>`).join('')}`;
+        const chosen = genre.value;
+        if (setMarkup(genre, filters)) {
+          genre.value = [...genre.options].some(option => option.value === chosen) ? chosen : '';
+          syncGenre();
+        }
+        dialog.querySelector('#candidate-prev').disabled = page <= 1;
+        dialog.querySelector('#candidate-next').disabled = page >= result.pages;
+        dialog.querySelector('#candidate-page').textContent = `${count(page)} / ${count(result.pages)} 页`;
       }
-      dialog.querySelector('#candidate-prev').disabled = page <= 1;
-      dialog.querySelector('#candidate-next').disabled = page >= result.pages;
-      dialog.querySelector('#candidate-page').textContent = `${count(page)} / ${count(result.pages)} 页`;
       candidateResults.scrollTop = 0;
       renderCandidateRows();
       if (mode === 'candidates') renderMain();
     } catch (error) {
       if (!signal.aborted) setMarkup(candidateResults, `<p class="task-empty error">${esc(error.message)}</p>`);
+    } finally {
+      if (candidateLoad === controller) steamSearchButton.disabled = false;
     }
   }
 
@@ -158,9 +182,14 @@ const reviewTasks = (() => {
     if (mode === 'candidates') {
       const existing = jobs.find(item => item.appid === candidate.appid && active.has(item.status));
       const actionLabel = existing ? '查看采集任务' : jobs.some(item => active.has(item.status)) || !worker.online ? '加入队列' : '开始采集';
-      actionMarkupChanged = setMarkup(execution, `<div class="task-plan"><div><strong>最近 90 天评测</strong>
+      const importButton = `<button type="button" class="button ${candidate.store_ready === false ? 'button--primary' : ''}"
+        data-job-action="import"${posting ? ' disabled' : ''}>${candidate.in_overview ? '采集商店资料' : '加入游戏总览'}</button>`;
+      actionMarkupChanged = setMarkup(execution, candidate.store_ready === false ?
+        `<div class="task-plan"><div><strong>导入商店资料</strong><p>获取商店资料后加入游戏总览。</p></div>${importButton}</div>` :
+        `<div class="task-plan"><div><strong>最近 90 天评测</strong>
         <p>按任务开始时间计算，暂停后可从上次进度继续。</p></div>
-        <button type="button" class="button button--primary" data-job-action="${existing ? 'view' : 'enqueue'}"${posting ? ' disabled' : ''}>${actionLabel}</button></div>`);
+        <div class="actions">${candidate.in_overview ? '' : importButton}
+        <button type="button" class="button button--primary" data-job-action="${existing ? 'view' : 'enqueue'}"${posting ? ' disabled' : ''}>${actionLabel}</button></div></div>`);
     } else {
       const progress = job.progress || {};
       const range = job.window_start && job.window_end ? `<span>采集范围 ${esc(formatTime(job.window_start))} 至 ${esc(formatTime(job.window_end))}</span>` : '';
@@ -308,6 +337,34 @@ const reviewTasks = (() => {
     }
   }
 
+  async function importSelectedGame() {
+    if (posting || !selectedGame || (selectedGame.in_overview && selectedGame.store_ready !== false)) return;
+    const target = selectedGame;
+    posting = true;
+    showMessage('正在导入游戏…');
+    renderMain();
+    try {
+      const response = await fetch('/api/steam-games/import', {
+        method: 'POST', headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({appid: target.appid})
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || '导入游戏失败');
+      const game = {...target, ...data};
+      games.set(game.appid, game);
+      if (selectedGame?.appid === game.appid) selectedGame = game;
+      candidates = candidates.map(item => item.appid === game.appid ? game : item);
+      renderCandidateRows();
+      showMessage(`${game.name} 已加入游戏总览`);
+      window.dispatchEvent(new Event('review-collection-changed'));
+    } catch (error) {
+      showMessage(error.message, true);
+    } finally {
+      posting = false;
+      renderMain();
+    }
+  }
+
   function open(fromOrb = false) {
     if (dialog.open) return;
     const restore = fromOrb && minimized;
@@ -372,6 +429,8 @@ const reviewTasks = (() => {
       selectRow(jobResults, button);
       renderMain();
       loadJob();
+    } else if (jobAction === 'import') {
+      importSelectedGame();
     } else if (jobAction) {
       performAction(jobAction);
     }
@@ -379,6 +438,10 @@ const reviewTasks = (() => {
   query.addEventListener('input', () => {
     clearTimeout(queryTimer);
     queryTimer = setTimeout(() => loadCandidates(), 230);
+  });
+  steamSearchButton.addEventListener('click', () => {
+    clearTimeout(queryTimer);
+    loadCandidates(1, true);
   });
   genre.addEventListener('change', () => loadCandidates());
   dialog.querySelector('#candidate-prev').addEventListener('click', () => loadCandidates(page - 1));

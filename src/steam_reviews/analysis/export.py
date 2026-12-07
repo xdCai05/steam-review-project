@@ -42,7 +42,7 @@ def export_reviews_csv(
 
     header = list(REVIEW_FIELD_KEYS)
     cursor = conn.execute(
-        f"SELECT {', '.join(header)} FROM reviews{where} ORDER BY appid, created_at DESC, review_id",
+        f"SELECT {', '.join(header)} FROM visible_reviews{where} ORDER BY appid, created_at DESC, review_id",
         params,
     )
     return _write_rows(path, header, ([row[col] for col in header] for row in cursor))

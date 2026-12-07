@@ -148,7 +148,8 @@ def _frozen_policy(settings, request, segments, policy):
         max_runtime_seconds=frozen.get('max_runtime_seconds'),
         per_game_overrides=values,
     )
-    if request.cli_budgets:
+    if any(frozen.get('resolved_quotas', {}).get(str(appid), {}).get('max_review_bytes') != amount
+           for appid, amount in (request.cli_budgets or {}).items()):
         saved.setdefault('policy_changes', []).append({'at': int(time.time()), 'explicit_appid_budgets': dict(request.cli_budgets)})
         saved['policy'] = restored.to_manifest(tuple(request.appids))
         write_json_atomic(manifest_path, saved)
@@ -879,7 +880,7 @@ def get_collection_status(
         entry["statuses"].add(row["status"])
         if row.get("stop_reason"):
             entry["stop_reasons"].add(row["stop_reason"])
-        bounds = conn.execute('SELECT MIN(created_at), MAX(created_at) FROM reviews WHERE appid=? AND created_at>=? AND created_at<?',
+        bounds = conn.execute('SELECT MIN(created_at), MAX(created_at) FROM visible_reviews WHERE appid=? AND created_at>=? AND created_at<?',
                               (row['appid'], row['start_ts'], row['end_ts'])).fetchone()
         if bounds[0] is not None:
             entry['covered_start_ts'] = min(entry['covered_start_ts'] or bounds[0], bounds[0])

@@ -40,6 +40,8 @@ def prepare_page(settings, conn, appid: int, records: list[dict]) -> dict:
     folder = settings.review_dir(appid)
     unique = {}
     for record in records:
+        if repository.review_is_trashed(conn, record['review_id']):
+            continue
         previous = unique.get(record['review_id'])
         if previous is None or record['collected_at'] >= previous['collected_at']:
             unique[record['review_id']] = record

@@ -8,6 +8,8 @@ logs/
 *.log
 config/.appids.lock
 config/appids.json.tmp
+config/appids.local.json
+config/appids.local.json.tmp
 
 # 密钥与本地环境
 .env

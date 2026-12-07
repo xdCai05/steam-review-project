@@ -106,6 +106,29 @@ CREATE INDEX IF NOT EXISTS idx_reviews_appid_created
 CREATE INDEX IF NOT EXISTS idx_reviews_author
     ON reviews (author_steamid);
 
+CREATE TABLE IF NOT EXISTS review_trash_batches (
+    id TEXT PRIMARY KEY,
+    appid INTEGER NOT NULL,
+    start_ts INTEGER NOT NULL,
+    end_ts INTEGER NOT NULL,
+    review_count INTEGER NOT NULL,
+    deleted_at INTEGER NOT NULL,
+    expires_at INTEGER NOT NULL,
+    restored_at INTEGER,
+    purged_at INTEGER
+);
+CREATE INDEX IF NOT EXISTS idx_review_trash_game ON review_trash_batches(appid);
+CREATE INDEX IF NOT EXISTS idx_review_trash_expiry ON review_trash_batches(expires_at)
+    WHERE restored_at IS NULL AND purged_at IS NULL;
+CREATE TABLE IF NOT EXISTS review_trash_members (
+    review_id TEXT PRIMARY KEY,
+    batch_id TEXT NOT NULL REFERENCES review_trash_batches(id)
+);
+CREATE INDEX IF NOT EXISTS idx_review_trash_members_batch ON review_trash_members(batch_id);
+CREATE VIEW IF NOT EXISTS visible_reviews AS
+    SELECT r.* FROM reviews r
+    WHERE NOT EXISTS (SELECT 1 FROM review_trash_members t WHERE t.review_id=r.review_id);
+
 CREATE TABLE IF NOT EXISTS crawl_runs (
     run_id      TEXT PRIMARY KEY,
     status      TEXT NOT NULL,      -- running / completed / partial / failed / paused

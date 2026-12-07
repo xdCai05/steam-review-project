@@ -24,7 +24,7 @@ def game_list(db: sqlite3.Connection, catalog: Catalog, appid: int | None = None
     rows = {row['appid']: dict(row) for row in db.execute('''
         SELECT appid, COUNT(*) AS total, MIN(created_at) AS first, MAX(created_at) AS last,
                COUNT(is_recommended) AS rated, COALESCE(SUM(is_recommended = 1), 0) AS positive
-        FROM reviews''' + scope + ' GROUP BY appid', args)}
+        FROM visible_reviews''' + scope + ' GROUP BY appid', args)}
     states = {}
     segment_scope = ' WHERE s.appid = ?' if appid is not None else ''
     for row in db.execute('''WITH recent AS (
@@ -71,10 +71,10 @@ def game_detail(db: sqlite3.Connection, appid: int, catalog: Catalog) -> dict[st
         FROM game_snapshots WHERE appid=? ORDER BY collected_at DESC, snapshot_id DESC LIMIT 1''', (appid,)).fetchone()
     daily = [dict(r) for r in db.execute('''SELECT date(created_at,'unixepoch','+8 hours') AS day,
         COUNT(*) AS total, COUNT(is_recommended) AS rated, COALESCE(SUM(is_recommended=1), 0) AS positive
-        FROM reviews WHERE appid=? GROUP BY day ORDER BY day''', (appid,))]
+        FROM visible_reviews WHERE appid=? GROUP BY day ORDER BY day''', (appid,))]
     buckets = [dict(r) for r in db.execute('''WITH grouped AS (
         SELECT CASE WHEN playtime_at_review<120 THEN 0 WHEN playtime_at_review<600 THEN 1 ELSE 2 END AS bucket,
-        is_recommended FROM reviews WHERE appid=? AND playtime_at_review IS NOT NULL)
+        is_recommended FROM visible_reviews WHERE appid=? AND playtime_at_review IS NOT NULL)
         SELECT bucket, COUNT(*) AS total, COUNT(is_recommended) AS rated,
         COALESCE(SUM(is_recommended=1), 0) AS positive FROM grouped GROUP BY bucket ORDER BY bucket''', (appid,))]
     rating = db.execute('''SELECT review_score_desc, total_reviews, positive_percent_display, collected_at

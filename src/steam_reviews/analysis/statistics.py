@@ -45,7 +45,7 @@ def totals(conn: sqlite3.Connection, query: StatisticsQuery) -> dict[str, Any]:
             COUNT(DISTINCT author_steamid) AS authors,
             MIN(created_at) AS first_created_at,
             MAX(created_at) AS last_created_at
-        FROM reviews{where}
+        FROM visible_reviews{where}
         """,
         params,
     ).fetchone()
@@ -80,7 +80,7 @@ def by_game(conn: sqlite3.Connection, query: StatisticsQuery) -> list[dict[str, 
                COUNT(DISTINCT author_steamid) AS authors,
                MIN(created_at) AS first_created_at,
                MAX(created_at) AS last_created_at
-        FROM reviews{where}
+        FROM visible_reviews{where}
         GROUP BY appid
         ORDER BY total DESC
         """,
@@ -119,7 +119,7 @@ def by_bucket(conn: sqlite3.Connection, query: StatisticsQuery) -> list[dict[str
                COUNT(*) AS total,
                SUM(CASE WHEN is_recommended = 1 THEN 1 ELSE 0 END) AS positive,
                SUM(CASE WHEN is_recommended = 0 THEN 1 ELSE 0 END) AS negative
-        FROM reviews{where}
+        FROM visible_reviews{where}
         GROUP BY bucket
         ORDER BY bucket
         """,
@@ -156,7 +156,7 @@ def by_playtime(conn: sqlite3.Connection, query: StatisticsQuery) -> list[dict[s
             SELECT COUNT(*) AS total,
                    SUM(CASE WHEN is_recommended = 1 THEN 1 ELSE 0 END) AS positive,
                    SUM(CASE WHEN is_recommended = 0 THEN 1 ELSE 0 END) AS negative
-            FROM reviews{clause}
+            FROM visible_reviews{clause}
             """,
             bucket_params,
         ).fetchone()
@@ -176,7 +176,7 @@ def by_playtime(conn: sqlite3.Connection, query: StatisticsQuery) -> list[dict[s
         )
     # 缺失 playtime_at_review 的单独一行，避免被静默并入最小桶
     clause = where + " AND playtime_at_review IS NULL"
-    row = conn.execute(f"SELECT COUNT(*) AS total FROM reviews{clause}", params).fetchone()
+    row = conn.execute(f"SELECT COUNT(*) AS total FROM visible_reviews{clause}", params).fetchone()
     out.append(
         {
             "bucket": "unknown",
@@ -216,7 +216,7 @@ def missing_summary(conn: sqlite3.Connection, query: StatisticsQuery) -> dict[st
         f"SUM(CASE WHEN {field} IS NULL THEN 1 ELSE 0 END) AS {field}" for field in fields
     )
     row = conn.execute(
-        f"SELECT COUNT(*) AS total, {selects} FROM reviews{where}", params
+        f"SELECT COUNT(*) AS total, {selects} FROM visible_reviews{where}", params
     ).fetchone()
     total = int(row["total"] or 0)
     return {

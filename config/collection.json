@@ -53,6 +53,7 @@
   },
   "policy": {
     "max_review_bytes_per_game": 100000000,
+    "managed_quota_ceiling_bytes": 500000000,
     "min_free_disk_bytes": 5000000000,
     "max_runtime_seconds": null,
     "per_game_overrides": "{}"

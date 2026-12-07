@@ -27,7 +27,7 @@ const navigation = [
   ['games', '', '游戏总览', '<rect x="3" y="6" width="18" height="12" rx="4"/><path d="M7 12h5m-2.5-2.5v5m6-3h.01m2.5 2h.01"/>'],
   ['reviews', 'reviews', '评测浏览', '<path d="M20 11.5a6.5 6.5 0 0 1-6.5 6.5H10l-4 3v-4a6.5 6.5 0 0 1 3.5-12h4a6.5 6.5 0 0 1 6.5 6.5Z"/><path d="M9 11h6"/>'],
   ['compare', 'compare', '游戏对比', '<path d="m12 3 9 5-9 5-9-5 9-5Zm-9 9 9 5 9-5m-18 4 9 5 9-5"/>'],
-  ['agent', 'agent', '评测问答', '<circle cx="12" cy="12" r="9"/><path d="M9.5 9a2.5 2.5 0 1 1 4 2c-1 .7-1.5 1.2-1.5 2.5m0 3h.01"/>']
+  ['agent', 'agent', 'AI 助手', '<circle cx="12" cy="12" r="9"/><path d="M9.5 9a2.5 2.5 0 1 1 4 2c-1 .7-1.5 1.2-1.5 2.5m0 3h.01"/>']
 ];
 const icon = shape => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${shape}</svg>`;
 
@@ -462,6 +462,19 @@ function chart(game) {
 }
 
 function detail(game) {
+  return `<div class="back"><a href="#/">游戏总览</a></div>
+    <section class="detail-hero panel">
+      ${picture(game)}<div class="hero-content">${status(game)}<h1>${esc(game.name)}</h1>
+      ${game.short_description ? `<p>${esc(game.short_description)}</p>` : ''}
+      <div class="actions detail-actions"><a class="button button--primary" href="${route('reviews', {game: game.appid})}">浏览评测</a>
+      <a class="button" href="https://store.steampowered.com/app/${game.appid}/" target="_blank" rel="noopener noreferrer">Steam 商店</a></div></div>
+    </section>
+    <div id="game-data"></div>
+    <div id="game-review-details">${detailReviewSections(game)}</div>
+    <div id="game-similar"></div>`;
+}
+
+function detailReviewSections(game) {
   const price = game.price;
   const priceText = price?.is_free ? '免费' : price?.price_final != null && price.currency ?
     new Intl.NumberFormat('zh-CN', {style:'currency', currency:price.currency}).format(price.price_final / 100) : '暂无价格';
@@ -472,17 +485,7 @@ function detail(game) {
     ['价格快照', esc(priceText) + (price ? ' · ' + esc(price.region.toUpperCase()) + ' · ' + day(price.collected_at) : '')],
     ['Steam 简体中文评价', score ? (score.positive_percent_display == null ? '' : esc(score.positive_percent_display) + '% · ') + count(score.total_reviews) + ' 条 · ' + day(score.collected_at) : '暂无数据']
   ];
-  return `<div class="back"><a href="#/">游戏总览</a></div>
-    <section class="detail-hero panel">
-      ${picture(game)}<div class="hero-content">${status(game)}<h1>${esc(game.name)}</h1>
-      ${game.short_description ? `<p>${esc(game.short_description)}</p>` : ''}
-      <div class="actions detail-actions"><a class="button button--primary" href="${route('reviews', {game: game.appid})}">浏览评测</a>
-      <a class="button" href="https://store.steampowered.com/app/${game.appid}/" target="_blank" rel="noopener noreferrer">Steam 商店</a></div></div>
-    </section>
-    <div class="metrics"><div><span>入库评测</span><strong>${count(game.total)}</strong></div>
-    <div><span>样本推荐比例</span><strong>${pct(game.positive, game.rated)}</strong></div>
-    <div><span>评测覆盖日期</span><strong class="dates">${day(game.first)} 至 ${day(game.last)}</strong></div></div>
-    ${chart(game)}
+  return `${chart(game)}
     <div class="detail-grid"><section class="panel"><h2>游戏资料</h2><dl>${values.map(([key,value]) => `<div><dt>${key}</dt><dd>${value}</dd></div>`).join('')}</dl></section>
     <section class="panel"><h2>发表评测时的游玩时长</h2>
     ${game.playtime.length ? `<table><thead><tr><th>游玩时长</th><th>评测数</th><th>推荐比例</th></tr></thead><tbody>
@@ -753,8 +756,15 @@ async function render() {
       const games = await loadGames(signal);
       if (!signal.aborted) overview(games, signal);
     } else if (isGame) {
-      const game = await get('/api/games/' + path.split('/')[1], signal);
-      if (!signal.aborted) app.innerHTML = detail(game);
+      const endpoint = '/api/games/' + path.split('/')[1];
+      const [game, {mountGameData}] = await Promise.all([get(endpoint, signal), import('/game-data.js')]);
+      if (signal.aborted) return;
+      app.innerHTML = detail(game);
+      const sections = app.querySelector('#game-review-details');
+      mountGameData(app.querySelector('#game-data'), app.querySelector('#game-similar'), {
+        game, endpoint, signal, get, esc, day, count, pct, route,
+        updateDetails: updated => { sections.innerHTML = detailReviewSections(updated); }
+      });
     } else if (path === 'reviews') {
       const resolved = await loadGames(signal);
       if (signal.aborted) return;
@@ -788,10 +798,12 @@ async function render() {
     } else if (path === 'compare') {
       const [games, { mountGameComparison }] = await Promise.all([loadGames(signal), import('/game-comparison.js')]);
       if (!signal.aborted) mountGameComparison(app, { games, params, signal, get, route, picture, status, esc, icon });
+    } else if (path === 'agent') {
+      const { mountReviewAgent } = await import('/review-agent.js');
+      if (!signal.aborted) mountReviewAgent(app, { signal, route, icon });
     } else {
-      const title = path === 'agent' ? '评测问答' : null;
-      app.innerHTML = `<section class="page-head"><h1>${title || '页面不存在'}</h1></section>
-      <div class="panel notice">${title ? '功能待上线' : '<a href="#/">返回游戏总览</a>'}</div>`;
+      app.innerHTML = `<section class="page-head"><h1>页面不存在</h1></section>
+      <div class="panel notice"><a href="#/">返回游戏总览</a></div>`;
     }
   } catch (error) {
     if (!signal.aborted) app.innerHTML = `<p class="notice error" role="alert">${esc(error.message)} <a href="#/">游戏总览</a></p>`;

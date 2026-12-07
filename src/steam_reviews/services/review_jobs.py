@@ -2,6 +2,8 @@
 import sqlite3
 import time
 from contextlib import contextmanager
+from dataclasses import replace
+from datetime import datetime
 from uuid import uuid4
 
 from ..contracts import ConfigError
@@ -16,6 +18,8 @@ CREATE TABLE IF NOT EXISTS jobs (
 CREATE UNIQUE INDEX IF NOT EXISTS one_active_job_per_app ON jobs(appid)
     WHERE status IN ('queued','running','pausing','paused');
 CREATE TABLE IF NOT EXISTS overview (appid INTEGER PRIMARY KEY, added INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS review_quotas (appid INTEGER PRIMARY KEY, bytes INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS backfill_confirmations (id TEXT PRIMARY KEY, job_id TEXT NOT NULL);
 '''
 
 
@@ -33,21 +37,57 @@ def job_db(database):
         conn.close()
 
 
-def enqueue(database, appid, name):
+def enqueue(database, appid, name, *, window=None, job_id=None):
     with job_db(database) as db:
         db.execute('BEGIN IMMEDIATE')
-        active = db.execute("SELECT id FROM jobs WHERE appid=? AND status IN ('queued','running','pausing','paused')", (appid,)).fetchone()
+        if job_id:
+            previous = db.execute('''SELECT id,appid,window_start,window_end FROM jobs
+                WHERE id=COALESCE((SELECT job_id FROM backfill_confirmations WHERE id=?), ?)''', (job_id, job_id)).fetchone()
+            if previous:
+                if previous['appid'] != appid or (previous['window_start'], previous['window_end']) != window:
+                    raise ConfigError('此确认已提交，请重新预览补采任务')
+                return previous['id']
+        active = db.execute("""SELECT id,window_start,window_end FROM jobs
+            WHERE appid=? AND status IN ('queued','running','pausing','paused')""", (appid,)).fetchone()
         if active:
+            if window and (active['window_start'], active['window_end']) != window:
+                raise ConfigError('该游戏已有其他日期范围的采集任务，请先处理现有任务')
+            if job_id:
+                db.execute('INSERT INTO backfill_confirmations VALUES (?,?)', (job_id, active['id']))
             return active['id']
-        job_id = 'managed_' + uuid4().hex
-        db.execute('INSERT INTO jobs(id,appid,name,status,created) VALUES (?,?,?,?,?)',
-                   (job_id, appid, name, 'queued', int(time.time())))
+        job_id = job_id or 'managed_' + uuid4().hex
+        db.execute('INSERT INTO jobs(id,appid,name,status,created,window_start,window_end) VALUES (?,?,?,?,?,?,?)',
+                   (job_id, appid, name, 'queued', int(time.time()), *(window or (None, None))))
         return job_id
 
 
 def overview_ids(database):
     with job_db(database) as db:
         return [row['appid'] for row in db.execute('SELECT appid FROM overview ORDER BY added,rowid')]
+
+
+def add_to_overview(database, appid):
+    with job_db(database) as db:
+        db.execute('INSERT OR IGNORE INTO overview VALUES (?,?)', (appid, int(time.time())))
+
+
+def latest_game_job(database, appid):
+    with job_db(database) as db:
+        row = db.execute("""SELECT * FROM jobs WHERE appid=?
+            ORDER BY (status IN ('queued','running','pausing','paused')) DESC, rowid DESC LIMIT 1""", (appid,)).fetchone()
+        return dict(row) if row else None
+
+
+def requeue_limited_job(database, job_id, appid):
+    with job_db(database) as db:
+        db.execute('BEGIN IMMEDIATE')
+        if db.execute("""SELECT 1 FROM jobs WHERE appid=?
+            AND status IN ('queued','running','pausing','paused')""", (appid,)).fetchone():
+            raise ConfigError('该游戏已有采集任务')
+        changed = db.execute("""UPDATE jobs SET status='queued', finished=NULL, message=NULL
+            WHERE id=? AND appid=? AND status='limited'""", (job_id, appid)).rowcount
+        if not changed:
+            raise ConfigError('找不到可续采的容量受限任务')
 
 
 def list_jobs(database):
@@ -108,7 +148,10 @@ def claim_job(database, settings):
         job = _queue_head(db)
         if not job or job['status'] != 'queued':
             return None
-        if job['window_start'] is None:
+        if job['started'] is None:
+            if job['window_start'] is not None:
+                settings = replace(settings, window_start=datetime.fromtimestamp(job['window_start'], settings.tz),
+                                   window_end=datetime.fromtimestamp(job['window_end'], settings.tz))
             db.execute('UPDATE jobs SET window_start=?,window_end=?,segments=?,started=? WHERE id=?',
                        (settings.window_start_ts, settings.window_end_ts, len(settings.segments()), int(time.time()), job['id']))
         db.execute("UPDATE jobs SET status='running',message=NULL WHERE id=?", (job['id'],))
