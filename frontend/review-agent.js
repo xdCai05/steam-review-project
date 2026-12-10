@@ -135,7 +135,7 @@ function saveHistory(chats) {
 async function readAgentReply(response, onStage) {
   if (!response.headers.get('Content-Type')?.startsWith('application/x-ndjson') || !response.body) {
     const data = await response.json();
-    if (!response.ok) throw new Error(data.error || '查询失败，请稍后再试。');
+    if (!response.ok) throw Object.assign(new Error(data.error || '查询失败，请稍后再试。'), { code: data.code });
     return data;
   }
   const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
@@ -150,7 +150,7 @@ async function readAgentReply(response, onStage) {
       for (const line of lines) {
         if (!line.trim()) continue;
         const event = JSON.parse(line);
-        if (event.error) throw new Error(event.error);
+        if (event.error) throw Object.assign(new Error(event.error), { code: event.code });
         if (event.reply) return event.reply;
         if (Object.hasOwn(ACTIVITY_LABELS, event.stage)) onStage(event.stage);
       }
@@ -814,6 +814,7 @@ export function mountReviewAgent(app, { signal, route, icon }) {
     } catch (error) {
       if (!signal.aborted) {
         errors.set(chat, { message: error.message, question: payload.question });
+        if (chat === active && error.code === 'missing_deepseek_api_key') window.alert(error.message);
         if (chat === active && payload.question && !input.value) input.value = payload.question;
       }
     } finally {

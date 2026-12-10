@@ -40,9 +40,10 @@ JOB_STATES = {'queued': '等待采集', 'running': '采集中', 'pausing': '正�
 
 
 class ReviewAgentError(Exception):
-    def __init__(self, message: str, status: int):
+    def __init__(self, message: str, status: int, *, code: str | None = None):
         super().__init__(message)
         self.status = status
+        self.code = code
 
 
 def _ignore_progress(_stage):
@@ -94,14 +95,20 @@ def _overview(settings, db, catalog, game: dict) -> dict:
 
 
 def _deepseek_key(settings):
-    try:
-        from dotenv import dotenv_values
-    except ImportError:
-        raise ReviewAgentError('请安装项目的 agent 扩展后使用 DeepSeek。', 503) from None
-    key = os.getenv('DEEPSEEK_API_KEY') or dotenv_values(settings.paths.root / '.env.local', interpolate=False).get('DEEPSEEK_API_KEY')
-    if not key:
-        raise ReviewAgentError('请先在本地配置 DEEPSEEK_API_KEY。', 503)
-    return key
+    key = os.getenv('DEEPSEEK_API_KEY', '').strip()
+    if key:
+        return key
+    env_file = settings.paths.root / '.env.local'
+    if env_file.is_file():
+        try:
+            from dotenv import dotenv_values
+        except ImportError:
+            raise ReviewAgentError('请安装项目的 agent 扩展后使用 DeepSeek。', 503) from None
+        key = (dotenv_values(env_file, interpolate=False).get('DEEPSEEK_API_KEY') or '').strip()
+        if key:
+            return key
+    raise ReviewAgentError('尚未配置 DeepSeek API Key。请在项目根目录的 .env.local 中设置 DEEPSEEK_API_KEY，或设置同名环境变量后重启服务。',
+                           503, code='missing_deepseek_api_key')
 
 
 def _steam_web_appids(settings, query, english_title):
@@ -289,6 +296,7 @@ def ask_review_agent(settings, db, catalog, question: str, *, appid: int | None 
     direct = unicodedata.normalize('NFKC', question).strip()
     if len(direct) <= 100 and (re.fullmatch(r'[0-9]+', direct) or STEAM_APP_URL.fullmatch(direct)):
         return _lookup_game(settings, db, catalog, direct, progress=progress)
+    key = _deepseek_key(settings)
     try:
         from langchain_core.tools import StructuredTool
         from langchain_deepseek import ChatDeepSeek
@@ -321,7 +329,7 @@ def ask_review_agent(settings, db, catalog, question: str, *, appid: int | None 
                                      'start 和 end 为含首尾的日期，缺少日期则留空。'),
         StructuredTool.from_function(recommend_similar, description='根据指定游戏的本地评测词频推荐相似游戏，提供共同关键词和理由。'),
     )}
-    model = ChatDeepSeek(model=MODEL, api_key=_deepseek_key(settings), api_base='https://api.deepseek.com', temperature=0,
+    model = ChatDeepSeek(model=MODEL, api_key=key, api_base='https://api.deepseek.com', temperature=0,
                          timeout=20, max_retries=0, max_tokens=120, extra_body={'thinking': {'type': 'disabled'}})
     prompt = json.dumps({'北京时间今天': datetime.now(settings.tz).date().isoformat(),
                          '上一轮游戏名称或 AppID': previous_game, '用户提问': question}, ensure_ascii=False)

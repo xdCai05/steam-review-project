@@ -241,6 +241,8 @@ class Handler(BaseHTTPRequestHandler):
                 event = {'reply': reply}
             except ReviewAgentError as exc:
                 event = {'error': str(exc)}
+                if exc.code:
+                    event['code'] = exc.code
             except (ConnectionResetError, BrokenPipeError):
                 return
             except SteamError:
@@ -386,7 +388,10 @@ class Handler(BaseHTTPRequestHandler):
                 job_id = review_jobs.enqueue(self.database, appid, catalog[appid].get('name') or row['name'])
             self.json({'id': job_id}, 200 if match else 202)
         except ReviewAgentError as exc:
-            self.json({'error': str(exc)}, exc.status)
+            error = {'error': str(exc)}
+            if exc.code:
+                error['code'] = exc.code
+            self.json(error, exc.status)
         except (ValueError, OverflowError):
             self.json({'error': '任务请求参数有误'}, 400)
         except ConfigError as exc:
